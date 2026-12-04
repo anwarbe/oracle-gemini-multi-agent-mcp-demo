@@ -1,0 +1,77 @@
+# ============================================================================
+# config/model_config.yaml
+# Universal Gemini Model Configuration for the ADK 2.0 Multi-Agent Platform
+# ============================================================================
+# Switch `active_profile` here or set the environment variable
+# `ORACLE_AGENT_MODEL_PROFILE` (legacy alias `NFL_AGENT_MODEL_PROFILE` also
+# supported) to upgrade Gemini models across the Coordinator and all
+# specialized Sub-Agents without modifying application code.
+#
+# Supported model families: Gemini 2.5, Gemini 2.7, Gemini 3.1, Gemini 3.5, 4.0
+# ============================================================================
+
+active_profile: "${ORACLE_AGENT_MODEL_PROFILE:-gemini_2_5_pro}"
+
+# ----------------------------------------------------------------------------
+# Model Profiles — Task-Appropriate Routing (Cost vs. Reasoning Balance)
+# ----------------------------------------------------------------------------
+profiles:
+  gemini_2_5_pro:
+    description: "Production default — balanced high-reasoning Gemini 2.5 Pro with fast Web grounding"
+    coordinator_model: "gemini-2.5-pro"
+    db_agent_model: "gemini-2.5-pro"
+    chart_agent_model: "gemini-2.5-pro"
+    web_agent_model: "gemini-2.5-flash"
+    temperature: 0.1
+    top_p: 0.95
+    max_output_tokens: 8192
+
+  gemini_2_5_flash:
+    description: "Low-latency interactive mode using Gemini 2.5 Flash across all agents"
+    coordinator_model: "gemini-2.5-flash"
+    db_agent_model: "gemini-2.5-flash"
+    chart_agent_model: "gemini-2.5-flash"
+    web_agent_model: "gemini-2.5-flash"
+    temperature: 0.1
+    top_p: 0.95
+    max_output_tokens: 8192
+
+  gemini_2_7_pro:
+    description: "Gemini 2.7 configuration profile"
+    coordinator_model: "gemini-2.7-pro"
+    db_agent_model: "gemini-2.7-pro"
+    chart_agent_model: "gemini-2.7-pro"
+    web_agent_model: "gemini-2.7-flash"
+    temperature: 0.1
+    top_p: 0.95
+    max_output_tokens: 8192
+
+  gemini_3_1_pro:
+    description: "Next-gen reasoning with Gemini 3.1 Pro Preview"
+    coordinator_model: "gemini-3.1-pro-preview"
+    db_agent_model: "gemini-3.1-pro-preview"
+    chart_agent_model: "gemini-3.1-pro-preview"
+    web_agent_model: "gemini-3.1-flash-lite-preview"
+    temperature: 0.1
+    top_p: 0.95
+    max_output_tokens: 8192
+
+  gemini_3_5_pro:
+    description: "Gemini 3.5 Pro frontier reasoning profile"
+    coordinator_model: "gemini-3.5-pro"
+    db_agent_model: "gemini-3.5-pro"
+    chart_agent_model: "gemini-3.5-pro"
+    web_agent_model: "gemini-3.5-flash"
+    temperature: 0.1
+    top_p: 0.95
+    max_output_tokens: 8192
+
+  gemini_4_ultra:
+    description: "Forward-compatible Gemini 4.0 multi-agent reasoning profile"
+    coordinator_model: "gemini-4.0-pro"
+    db_agent_model: "gemini-4.0-pro"
+    chart_agent_model: "gemini-4.0-pro"
+    web_agent_model: "gemini-4.0-flash"
+    temperature: 0.1
+    top_p: 0.95
+    max_output_tokens: 8192

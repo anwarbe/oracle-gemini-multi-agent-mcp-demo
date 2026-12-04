@@ -1,0 +1,182 @@
+# ============================================================================
+# deploy/toolbox_gce/tools.yaml
+# Google Cloud MCP Toolbox for Databases — Multi-Industry Oracle Toolset
+# ============================================================================
+# Mounted as a Secret Manager volume (`/app/tools.yaml`) inside Cloud Run.
+# All credentials are injected from Secret Manager via environment variables.
+# Replace `<PRIVATE_GCE_DB_IP>`, `<PRIVATE_BASEDB_HOST>`, and `<BASEDB_SERVICE>`
+# with your private VPC Oracle targets before uploading to Secret Manager.
+# ============================================================================
+
+# ----------------------------------------------------------------------------
+# Section 1: Private VPC Oracle Data Sources (Least-Privilege `*_APP` Users)
+# ----------------------------------------------------------------------------
+sources:
+  oracle-gce-healthcare:
+    kind: oracle
+    host: "<PRIVATE_GCE_DB_IP>"
+    port: 1521
+    serviceName: "pdb"
+    user: "INDUSTRY_HEALTHCARE_APP"
+    password: ${ORACLE_HEALTHCARE_APP_PASSWORD}
+    useOCI: false
+
+  oracle-basedb-retail:
+    kind: oracle
+    host: "<PRIVATE_BASEDB_HOST>"
+    port: 1521
+    serviceName: "<BASEDB_SERVICE>"
+    user: "INDUSTRY_RETAIL_APP"
+    password: ${ORACLE_RETAIL_APP_PASSWORD}
+    useOCI: false
+
+# ----------------------------------------------------------------------------
+# Section 2: Governed SQL Execution & Curated Multi-Industry Tools
+# ----------------------------------------------------------------------------
+tools:
+  healthcare_execute_sql:
+    kind: oracle-execute-sql
+    source: oracle-gce-healthcare
+    description: "Execute a SQL query or governed DML statement against INDUSTRY_HEALTHCARE on Oracle Database on GCE."
+
+  retail_execute_sql:
+    kind: oracle-execute-sql
+    source: oracle-basedb-retail
+    description: "Execute a SQL query or governed DML statement against INDUSTRY_RETAIL on Oracle AI Database 26ai BaseDB."
+
+  healthcare_financials_ranking:
+    kind: oracle-sql
+    source: oracle-gce-healthcare
+    description: "Query Top 25 US Healthcare Systems ranked by FY revenue, EBITDA, net income, total debt, operating margin, charity care, and free cash flow."
+    statement: |
+      SELECT
+          o.us_revenue_rank,
+          o.org_id,
+          o.org_name,
+          o.ownership_type,
+          o.healthcare_sector,
+          o.hq_city,
+          o.hq_state,
+          o.total_hospitals,
+          o.total_clinics,
+          o.licensed_beds,
+          o.total_doctors,
+          o.total_nurses,
+          o.total_employees,
+          o.annual_conferences_count,
+          o.cms_star_rating_avg,
+          f.fiscal_year,
+          f.revenue_usd_millions,
+          f.patient_service_rev_millions,
+          f.ebitda_usd_millions,
+          f.net_income_usd_millions,
+          f.total_debt_usd_millions,
+          f.operating_margin_pct,
+          f.charity_care_usd_millions,
+          f.free_cash_flow_usd_millions
+      FROM HEALTHCARE_ORGANIZATIONS o
+      JOIN HEALTHCARE_FINANCIALS f
+        ON o.org_id = f.org_id
+      WHERE f.fiscal_year = :1
+        AND f.fiscal_period = 'FY'
+      ORDER BY f.revenue_usd_millions DESC
+    parameters:
+      - name: fiscal_year
+        type: integer
+        description: "Fiscal year to query (e.g., 2024 or 2023)."
+
+  healthcare_facilities_summary:
+    kind: oracle-sql
+    source: oracle-gce-healthcare
+    description: "Query US Healthcare hospital, clinic, ambulatory surgery center, doctor, and nurse counts across regional markets."
+    statement: |
+      SELECT
+          org_id,
+          org_name,
+          state_code,
+          state_name,
+          us_region,
+          primary_metro_area,
+          facility_network_type,
+          hospitals_count,
+          clinics_count,
+          ambulatory_surgery_centers,
+          licensed_beds_in_market,
+          doctors_count,
+          nurses_count,
+          nurse_to_patient_ratio,
+          annual_inpatient_admissions,
+          annual_outpatient_visits,
+          bed_occupancy_pct,
+          trauma_center_level
+      FROM HEALTHCARE_FACILITIES_LOCATIONS
+      ORDER BY hospitals_count DESC, clinics_count DESC
+      FETCH FIRST 25 ROWS ONLY
+
+  healthcare_conferences_and_campaigns:
+    kind: oracle-sql
+    source: oracle-gce-healthcare
+    description: "Query US Healthcare annual medical conferences and marketing campaigns with conference cities, formats, attendees, CME credits, and ROI."
+    statement: |
+      SELECT
+          org_id,
+          org_name,
+          campaign_or_conference_name,
+          event_year,
+          event_category,
+          annual_conferences_frequency,
+          conference_city,
+          conference_format,
+          annual_attendees_count,
+          cme_credits_offered,
+          clinical_or_marketing_theme,
+          marketing_channel,
+          budget_spend_usd_millions,
+          attributed_revenue_usd_millions,
+          roi_multiplier,
+          new_patients_or_contracts,
+          target_buyer_or_patient_group
+      FROM HEALTHCARE_CAMPAIGNS_CONFERENCES
+      ORDER BY CASE WHEN event_category = 'ANNUAL_CONFERENCE' THEN 0 ELSE 1 END,
+               attributed_revenue_usd_millions DESC
+      FETCH FIRST 25 ROWS ONLY
+
+  retail_financials_ranking:
+    kind: oracle-sql
+    source: oracle-basedb-retail
+    description: "Query Top 20 US Retail Leaders ranked by FY revenue, e-commerce share, operating margin, and total stores."
+    statement: |
+      SELECT
+          c.company_id,
+          c.company_name,
+          c.retail_segment,
+          c.total_us_stores,
+          c.total_employees,
+          f.fiscal_year,
+          f.revenue_usd_millions,
+          f.ecommerce_share_pct,
+          f.operating_margin_pct,
+          f.total_debt_usd_millions
+      FROM RETAIL_COMPANIES c
+      JOIN RETAIL_FINANCIALS f
+        ON c.company_id = f.company_id
+      WHERE f.fiscal_year = :1
+        AND f.fiscal_period = 'FY'
+      ORDER BY f.revenue_usd_millions DESC
+    parameters:
+      - name: fiscal_year
+        type: integer
+        description: "Fiscal year to query (e.g., 2024 or 2023)."
+
+# ----------------------------------------------------------------------------
+# Section 3: Toolsets Exposed to MCP Clients
+# ----------------------------------------------------------------------------
+toolsets:
+  healthcare:
+    - healthcare_execute_sql
+    - healthcare_financials_ranking
+    - healthcare_facilities_summary
+    - healthcare_conferences_and_campaigns
+  retail:
+    - retail_execute_sql
+    - retail_financials_ranking

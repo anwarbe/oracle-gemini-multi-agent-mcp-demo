@@ -1,0 +1,48 @@
+# ============================================================================
+# pyproject.toml — Package Metadata & Dependencies
+# Universal Multi-Industry Platform for Oracle Database on Google Cloud
+# & Gemini Enterprise (ADK 2.0 + A2UI v0.9 + Multi-MCP + A2A v0.3.0)
+# ============================================================================
+
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "oracle-gemini-multi-agent-mcp"
+version = "2.0.0"
+description = "Universal Multi-Industry ADK 2.0 Multi-Agent Analytics & Data Operations Platform for Gemini Enterprise and Oracle Database on Google Cloud (Autonomous AI Database, BaseDB, Exadata, GCE) via 5 MCP Mechanisms, A2A v0.3.0, and A2UI v0.9"
+readme = "README.md"
+requires-python = ">=3.11"
+license = {text = "Apache-2.0"}
+authors = [
+    {name = "Anwar Belayachi"}
+]
+dependencies = [
+    "google-adk>=1.0.0",
+    "google-genai>=1.0.0",
+    "google-cloud-aiplatform[adk,agent_engines]>=1.88.0",
+    "google-cloud-secret-manager>=2.20.0",
+    "google-cloud-logging>=3.10.0",
+    "google-auth>=2.30.0",
+    "oracledb>=2.4.0",
+    "mcp>=1.2.0",
+    "fastmcp>=0.4.0",
+    "pydantic>=2.7.0",
+    "PyYAML>=6.0.1",
+    "requests>=2.32.0",
+    "httpx>=0.27.0",
+    "pandas>=2.2.0",
+    "python-dotenv>=1.0.1",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.2.0",
+    "pytest-asyncio>=0.23.6",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+asyncio_mode = "auto"

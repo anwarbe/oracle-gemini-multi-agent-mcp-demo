@@ -1,0 +1,68 @@
+# ============================================================================
+# .gitignore — Oracle & Gemini Enterprise Multi-Agent MCP Platform
+# Prevents virtual environments, build artifacts, secrets, Oracle wallets,
+# cloud credentials, and local dataset caches from being committed to Git.
+# ============================================================================
+
+# --- Virtual Environments & Python Caches ---
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+.pytest_cache/
+.ruff_cache/
+
+# --- Secrets, Environment Files, Cloud Credentials & Oracle Wallets ---
+.env
+.env.*
+!.env.example
+wallet/
+wallets/
+.oci/
+oci_config
+*secret*
+*credentials*.json
+service-account*.json
+*.zip
+*.pem
+*.key
+*.crt
+*.csr
+*.p12
+*.pfx
+*.jks
+*.kdb
+*.rdb
+*.sso
+*.keytab
+cwallet.sso
+ewallet.p12
+tnsnames.ora
+sqlnet.ora
+ojdbc.properties
+
+# --- Local SQLite Mirrors & Raw Public Dataset Downloads ---
+# Regenerated cleanly via `data/fetch_and_build_*_dataset.py`
+data/raw_cache/
+data/*.sqlite
+data/*.db
+*.swp
+agents_tmp*/

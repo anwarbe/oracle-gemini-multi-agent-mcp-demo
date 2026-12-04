@@ -1,0 +1,268 @@
+# ============================================================================
+# deploy/toolbox_gce/cloudrun_service.yaml
+# Cloud Run Multi-Container MCP Gateway with Direct VPC Egress
+# ============================================================================
+# Hosts three co-located containers inside a single IAM-authenticated Cloud Run
+# service (`--no-allow-unauthenticated`) reaching private Oracle instances
+# (Oracle BaseDB & Oracle on GCE) over private RFC-1918 VPC ranges only:
+#   1. `ingress-router`   : Hardened HTTP reverse proxy routing `/mcp`,
+#                           `/java-mcp/*`, `/ords/*`, and optional `/sqlcl/*`.
+#   2. `toolbox`          : Google Cloud MCP Toolbox for Databases (port 5000).
+#   3. `java-mcp-toolkit` : Official Oracle DB MCP Java Toolkit (HTTPS port 8443,
+#                           Bearer token auth + read-only tool allowlist).
+#
+# SECURITY NOTES BEFORE DEPLOYING:
+#   - Replace `<PROJECT_ID>`, `<PROJECT_NUMBER>`, `<VPC_NETWORK>`, `<VPC_SUBNET>`,
+#     and private RFC-1918 upstream targets with your environment values (or render
+#     via `scripts/deploy_gce_toolbox_mcp.sh`).
+#   - Production recommendation: Change `run.googleapis.com/ingress` to
+#     `internal-and-cloud-load-balancing` behind Google Cloud Armor WAF, and use
+#     a dedicated least-privilege runtime service account.
+# ============================================================================
+apiVersion: serving.knative.dev/v1
+kind: Service
+metadata:
+  name: oracle-vpc-mcp-gateway
+  namespace: '<PROJECT_NUMBER>'
+  labels:
+    cloud.googleapis.com/location: us-east4
+  annotations:
+    # For production, restrict to `internal-and-cloud-load-balancing` + Cloud Armor WAF
+    run.googleapis.com/ingress: all
+spec:
+  template:
+    metadata:
+      annotations:
+        autoscaling.knative.dev/maxScale: '5'
+        run.googleapis.com/container-dependencies: '{"ingress-router":["toolbox","java-mcp-toolkit"]}'
+        run.googleapis.com/network-interfaces: '[{"network":"<VPC_NETWORK>","subnetwork":"<VPC_SUBNET>"}]'
+        run.googleapis.com/startup-cpu-boost: 'true'
+        run.googleapis.com/vpc-access-egress: private-ranges-only
+    spec:
+      containerConcurrency: 80
+      serviceAccountName: oracle-mcp-gateway@<PROJECT_ID>.iam.gserviceaccount.com
+      timeoutSeconds: 300
+      containers:
+      # ----------------------------------------------------------------------
+      # Container 1: Hardened Ingress Router (Port 8080)
+      # ----------------------------------------------------------------------
+      - name: ingress-router
+        image: mirror.gcr.io/library/python:3.12-slim
+        env:
+        - name: SQLCL_UPSTREAM
+          value: http://<PRIVATE_BASTION_IP>:8088
+        - name: ORDS_GCE_UPSTREAM
+          value: http://<PRIVATE_GCE_DB_IP>:8080
+        - name: ORDS_BASEDB_UPSTREAM
+          value: http://<PRIVATE_BASTION_IP>:8085
+        command:
+        - python3
+        - -c
+        - |
+          import os
+          import ssl
+          import urllib.request
+          import urllib.error
+          from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+          # Upstream sidecars (loopback) and private VPC targets (configured via env)
+          TOOLBOX_UPSTREAM = "http://127.0.0.1:5000"
+          JAVA_TOOLKIT_UPSTREAM = "https://127.0.0.1:8443"
+          SQLCL_UPSTREAM = os.environ.get("SQLCL_UPSTREAM", "http://192.0.2.10:8088").rstrip("/")
+          ORDS_GCE_UPSTREAM = os.environ.get("ORDS_GCE_UPSTREAM", "http://192.0.2.20:8080").rstrip("/")
+          ORDS_BASEDB_UPSTREAM = os.environ.get("ORDS_BASEDB_UPSTREAM", "http://192.0.2.10:8085").rstrip("/")
+          MAX_BODY_BYTES = 1_048_576  # 1 MiB safety limit against oversized payload DoS
+
+          # Loopback-only TLS context for the ephemeral self-signed cert inside this pod
+          _LOOPBACK_HTTPS_CTX = ssl._create_unverified_context()
+
+          def _is_safe_path(path: str) -> bool:
+              """Reject path traversal, CRLF injection, or protocol-relative redirects."""
+              if not path or not path.startswith("/"):
+                  return False
+              if any(bad in path for bad in ("..", "//", "\\", "\r", "\n", "@")):
+                  return False
+              return True
+
+          class ProxyHandler(BaseHTTPRequestHandler):
+              def log_message(self, fmt, *args):
+                  # Suppress default request logs to avoid recording query parameters or headers
+                  pass
+
+              def _send_json_error(self, status_code: int, message: str):
+                  err_bytes = ('{"error": "' + message + '"}').encode("utf-8")
+                  self.send_response(status_code)
+                  self.send_header("Content-Type", "application/json")
+                  self.send_header("Content-Length", str(len(err_bytes)))
+                  self.end_headers()
+                  self.wfile.write(err_bytes)
+
+              def _proxy(self, method: str):
+                  if not _is_safe_path(self.path):
+                      self._send_json_error(400, "Invalid request path")
+                      return
+
+                  # Route request strictly to allowlisted local sidecar or private VPC upstream
+                  if self.path.startswith("/java-mcp"):
+                      subpath = self.path[len("/java-mcp"):] or "/mcp"
+                      target_url = JAVA_TOOLKIT_UPSTREAM + subpath
+                  elif self.path.startswith("/sqlcl"):
+                      subpath = self.path[len("/sqlcl"):] or "/mcp"
+                      target_url = SQLCL_UPSTREAM + subpath
+                  elif self.path.startswith("/ords/industry_retail"):
+                      target_url = ORDS_BASEDB_UPSTREAM + self.path
+                  elif self.path.startswith("/ords"):
+                      target_url = ORDS_GCE_UPSTREAM + self.path
+                  else:
+                      target_url = TOOLBOX_UPSTREAM + self.path
+
+                  # Enforce strict Content-Length bounds before reading request body
+                  try:
+                      length = int(self.headers.get("Content-Length", "0"))
+                  except ValueError:
+                      self._send_json_error(400, "Invalid Content-Length header")
+                      return
+                  if length < 0 or length > MAX_BODY_BYTES:
+                      self._send_json_error(413, "Request payload exceeds 1 MiB limit")
+                      return
+
+                  body = self.rfile.read(length) if length > 0 else None
+                  headers = {
+                      k: v for k, v in self.headers.items()
+                      if k.lower() not in (
+                          "host",
+                          "content-length",
+                          "transfer-encoding",
+                          "connection",
+                          "x-ords-authorization",
+                          "x-toolkit-authorization",
+                      )
+                  }
+                  # Swap secondary auth headers so Cloud Run IAM OIDC never collides with backend auth
+                  if self.path.startswith("/java-mcp"):
+                      for auth_key in [k for k in list(headers.keys()) if k.lower() == "authorization"]:
+                          headers.pop(auth_key, None)
+                      if self.headers.get("X-Toolkit-Authorization"):
+                          headers["Authorization"] = self.headers["X-Toolkit-Authorization"]
+                  elif self.path.startswith("/ords") and self.headers.get("X-ORDS-Authorization"):
+                      headers["Authorization"] = self.headers["X-ORDS-Authorization"]
+
+                  req = urllib.request.Request(target_url, data=body, headers=headers, method=method)
+                  try:
+                      open_kwargs = {"timeout": 60}
+                      if target_url.startswith("https://127.0.0.1:"):
+                          open_kwargs["context"] = _LOOPBACK_HTTPS_CTX
+                      with urllib.request.urlopen(req, **open_kwargs) as resp:
+                          resp_body = resp.read()
+                          self.send_response(resp.status)
+                          for hk, hv in resp.headers.items():
+                              if hk.lower() not in ("transfer-encoding", "content-length", "connection"):
+                                  self.send_header(hk, hv)
+                          self.send_header("Content-Length", str(len(resp_body)))
+                          self.end_headers()
+                          self.wfile.write(resp_body)
+                  except urllib.error.HTTPError as he:
+                      err_body = he.read()
+                      self.send_response(he.code)
+                      self.send_header("Content-Type", he.headers.get("Content-Type", "application/json"))
+                      self.send_header("Content-Length", str(len(err_body)))
+                      self.end_headers()
+                      self.wfile.write(err_body)
+                  except Exception:
+                      # Never expose internal upstream IP addresses or stack traces to callers
+                      self._send_json_error(502, "Upstream MCP backend unavailable")
+
+              def do_GET(self):
+                  self._proxy("GET")
+
+              def do_POST(self):
+                  self._proxy("POST")
+
+              def do_DELETE(self):
+                  self._proxy("DELETE")
+
+          ThreadingHTTPServer(("0.0.0.0", 8080), ProxyHandler).serve_forever()
+        ports:
+        - containerPort: 8080
+          name: http1
+        resources:
+          limits:
+            cpu: '1'
+            memory: 256Mi
+
+      # ----------------------------------------------------------------------
+      # Container 2: Google Cloud MCP Toolbox for Databases (Port 5000)
+      # ----------------------------------------------------------------------
+      - name: toolbox
+        image: us-central1-docker.pkg.dev/database-toolbox/toolbox/toolbox:1.15.0
+        args:
+        - --tools-file=/app/tools.yaml
+        - --address=127.0.0.1
+        - --port=5000
+        env:
+        - name: ORACLE_HEALTHCARE_APP_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              key: latest
+              name: oracle-healthcare-app-password
+        - name: ORACLE_RETAIL_APP_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              key: latest
+              name: oracle-retail-app-password
+        resources:
+          limits:
+            cpu: '1'
+            memory: 512Mi
+        startupProbe:
+          tcpSocket:
+            port: 5000
+          initialDelaySeconds: 1
+          periodSeconds: 3
+          failureThreshold: 15
+        volumeMounts:
+        - mountPath: /app
+          name: toolbox-cfg
+
+      # ----------------------------------------------------------------------
+      # Container 3: Official Oracle DB MCP Java Toolkit (HTTPS Port 8443)
+      # ----------------------------------------------------------------------
+      - name: java-mcp-toolkit
+        image: us-east4-docker.pkg.dev/<PROJECT_ID>/oracle-mcp/oracle-db-mcp-java-toolkit:1.0.0
+        env:
+        - name: PORT
+          value: '8443'
+        - name: ORACLE_DB_URL
+          value: jdbc:oracle:thin:@//<PRIVATE_GCE_DB_IP>:1521/pdb
+        - name: ORACLE_DB_USER
+          value: INDUSTRY_HEALTHCARE_APP
+        - name: ORACLE_TOOLKIT_ENABLED_TOOLS
+          value: read-query,db-ping,explain-plan
+        - name: ORACLE_HEALTHCARE_APP_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              key: latest
+              name: oracle-healthcare-app-password
+        - name: ORACLE_DB_TOOLKIT_AUTH_TOKEN
+          valueFrom:
+            secretKeyRef:
+              key: latest
+              name: oracle-java-mcp-toolkit-auth-token
+        resources:
+          limits:
+            cpu: '1'
+            memory: 1Gi
+        startupProbe:
+          tcpSocket:
+            port: 8443
+          initialDelaySeconds: 2
+          periodSeconds: 3
+          failureThreshold: 20
+
+      volumes:
+      - name: toolbox-cfg
+        secret:
+          secretName: oracle-vpc-mcp-tools-yaml
+          items:
+          - key: latest
+            path: tools.yaml

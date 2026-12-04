@@ -1,0 +1,394 @@
+# ============================================================================
+# config/database_config.yaml
+# Universal Oracle Database & Multi-MCP Server Configuration
+# ============================================================================
+# Designed to connect to ANY Oracle Database topology in Google Cloud (or
+# on-premises via Cloud Interconnect/VPN) across ANY enterprise industry schema
+# without changing application code:
+#
+# Supported Oracle Database Topologies:
+#   1. Oracle Autonomous AI Database (26ai / 23ai / 19c) on Oracle Database@Google Cloud
+#   2. Oracle Exadata Database Service on Oracle Database@Google Cloud
+#   3. Oracle Base Database Service (BaseDB CDB/PDB) on Oracle Database@Google Cloud
+#   4. Self-Managed Oracle Database (19c / 21c / 23ai / 26ai) on Google Compute Engine (GCE)
+#
+# Supported Live MCP Mechanisms (+ optional SQLcl demo mode):
+#   1. gcp_managed_oracle_mcp     : Google Cloud Managed OracleDB MCP (https://oracledatabase.googleapis.com/mcp)
+#   2. oracle_ords_mcp            : Oracle ORDS HTTPS REST-Enabled SQL MCP (L7 WAF Inspectable, Zero SQL*Net Exposure)
+#   3. custom_fastmcp             : Built-in Python FastMCP + python-oracledb Thin Mode (Full Read + Governed DML CRUD)
+#   4. mcp_toolbox_cloud_run      : Google Cloud MCP Toolbox for Databases on Cloud Run (Direct VPC Egress)
+#   5. oracle_db_mcp_java_toolkit : Official Oracle DB MCP Java Toolkit (HTTPS TLS + Bearer Auth + Tool Allowlist)
+#   6. oracle_sqlcl_mcp           : Official Oracle SQLcl MCP Server (`sql -mcp` — Optional Demo/Future Mode)
+#
+# SECURITY NOTE:
+#   All environment-specific project IDs, hostnames, private IPs, secrets, and
+#   endpoints are parameterized via `${ENV_VAR:-placeholder}`. Copy `.env.example`
+#   to `.env` (gitignored) or configure Google Cloud Secret Manager for live runs.
+# ============================================================================
+
+# ----------------------------------------------------------------------------
+# Section 1: Global Routing, Governance & Mirror Fallback Controls
+# ----------------------------------------------------------------------------
+active_connection: "${ORACLE_ACTIVE_CONNECTION:-autonomous_db_26ai_us_east4}"
+active_mcp_backend: "${ORACLE_MCP_BACKEND:-gcp_managed_oracle_mcp}"
+
+# Per-Schema Default Live MCP Backend (demonstrating all 5 MCP mechanisms concurrently
+# across Autonomous DB, BaseDB, and GCE; extend with any custom industry schema below)
+schema_mcp_backends:
+  SPORTS_NFL: "${ORACLE_MCP_BACKEND_SPORTS_NFL:-gcp_managed_oracle_mcp}"
+  INDUSTRY_RETAIL: "${ORACLE_MCP_BACKEND_INDUSTRY_RETAIL:-custom_fastmcp}"
+  INDUSTRY_BANKING: "${ORACLE_MCP_BACKEND_INDUSTRY_BANKING:-oracle_ords_mcp}"
+  INDUSTRY_HEALTHCARE: "${ORACLE_MCP_BACKEND_INDUSTRY_HEALTHCARE:-mcp_toolbox_cloud_run}"
+
+default_schema: "${ORACLE_DB_SCHEMA:-SPORTS_NFL}"
+
+# Governed DML & Audit Guardrails
+# Set `allow_dml_mutations: false` to enforce global read-only mode across all tools.
+allow_dml_mutations: true
+require_audit_log_on_mutation: true
+
+# Strict live-Oracle mode by default. Set `ORACLE_ALLOW_SQLITE_FALLBACK=true`
+# only for local/CI offline testing against local SQLite mirrors.
+fallback_to_local_mirror_if_unreachable: false
+local_mirror_sqlite_path: "data/nfl_oracle_mirror.sqlite"
+domain_mirror_sqlite_paths:
+  SPORTS_NFL: "data/nfl_oracle_mirror.sqlite"
+  INDUSTRY_RETAIL: "data/retail_oracle_mirror.sqlite"
+  INDUSTRY_BANKING: "data/banking_oracle_mirror.sqlite"
+  INDUSTRY_HEALTHCARE: "data/healthcare_oracle_mirror.sqlite"
+
+# ----------------------------------------------------------------------------
+# Section 2: Multi-Topology Oracle Database Connection Profiles
+# ----------------------------------------------------------------------------
+connections:
+  # ..........................................................................
+  # 1A. Oracle Autonomous AI Database 26ai — Sports Analytics Runtime Worker
+  #     Account: SPORTS_NFL_APP (0M Quota, Least-Privilege DML/SELECT)
+  # ..........................................................................
+  autonomous_db_26ai_us_east4:
+    topology: "autonomous_db"
+    db_version: "26ai"
+    project_id: "${GOOGLE_CLOUD_PROJECT:-your-gcp-project-id}"
+    project_number: "${GOOGLE_CLOUD_PROJECT_NUMBER:-000000000000}"
+    region: "${GOOGLE_CLOUD_LOCATION:-us-east4}"
+    adb_instance_id: "${ORACLE_ADB_INSTANCE_ID:-your-adb-26ai-instance}"
+    username: "${ORACLE_DB_USER:-SPORTS_NFL_APP}"
+    password: "${ORACLE_DB_PASSWORD:-}"
+    schema: "${ORACLE_DB_SCHEMA:-SPORTS_NFL}"
+    gcp_secret_name: "${ORACLE_GCP_SECRET_NAME:-projects/000000000000/secrets/oracle-db-app-password/versions/latest}"
+    # Walletless TLS (Port 1521, SERVER TLS Authentication) or override via ORACLE_DB_DSN
+    dsn: "${ORACLE_DB_DSN:-(description= (retry_count=20)(retry_delay=3)(address=(protocol=tcps)(port=1521)(host=your-region.adb.your-oci-region.oraclecloud.com))(connect_data=(service_name=your_adb26ai_high.adb.oraclecloud.com))(security=(ssl_server_dn_match=yes)))}"
+    mtls_dsn: "${ORACLE_DB_MTLS_DSN:-(description= (retry_count=20)(retry_delay=3)(address=(protocol=tcps)(port=1522)(host=your-region.adb.your-oci-region.oraclecloud.com))(connect_data=(service_name=your_adb26ai_high.adb.oraclecloud.com))(security=(ssl_server_dn_match=yes)))}"
+    wallet_dir: "${ORACLE_WALLET_DIR:-}"
+    wallet_password: "${ORACLE_WALLET_PASSWORD:-}"
+    min_pool_size: 1
+    max_pool_size: 10
+
+  # ..........................................................................
+  # 1B. Oracle Autonomous AI Database 26ai — Sports Analytics Schema Owner
+  #     Account: SPORTS_NFL (Used ONLY by offline DDL/ETL loaders)
+  # ..........................................................................
+  autonomous_db_26ai_schema_owner:
+    topology: "autonomous_db"
+    db_version: "26ai"
+    project_id: "${GOOGLE_CLOUD_PROJECT:-your-gcp-project-id}"
+    project_number: "${GOOGLE_CLOUD_PROJECT_NUMBER:-000000000000}"
+    region: "${GOOGLE_CLOUD_LOCATION:-us-east4}"
+    adb_instance_id: "${ORACLE_ADB_INSTANCE_ID:-your-adb-26ai-instance}"
+    username: "${ORACLE_SCHEMA_OWNER_USER:-SPORTS_NFL}"
+    password: "${ORACLE_SCHEMA_OWNER_PASSWORD:-}"
+    schema: "SPORTS_NFL"
+    gcp_secret_name: "${ORACLE_GCP_SECRET_NAME:-projects/000000000000/secrets/oracle-db-app-password/versions/latest}"
+    dsn: "${ORACLE_DB_DSN:-(description= (retry_count=20)(retry_delay=3)(address=(protocol=tcps)(port=1521)(host=your-region.adb.your-oci-region.oraclecloud.com))(connect_data=(service_name=your_adb26ai_high.adb.oraclecloud.com))(security=(ssl_server_dn_match=yes)))}"
+    mtls_dsn: "${ORACLE_DB_MTLS_DSN:-(description= (retry_count=20)(retry_delay=3)(address=(protocol=tcps)(port=1522)(host=your-region.adb.your-oci-region.oraclecloud.com))(connect_data=(service_name=your_adb26ai_high.adb.oraclecloud.com))(security=(ssl_server_dn_match=yes)))}"
+    wallet_dir: "${ORACLE_WALLET_DIR:-}"
+    wallet_password: "${ORACLE_WALLET_PASSWORD:-}"
+    min_pool_size: 1
+    max_pool_size: 5
+
+  # ..........................................................................
+  # 1C. Oracle Autonomous AI Database 26ai — US Banking Runtime Worker
+  #     Account: INDUSTRY_BANKING_APP -> Schema: INDUSTRY_BANKING
+  # ..........................................................................
+  autonomous_db_26ai_banking_app:
+    topology: "autonomous_db"
+    db_version: "26ai"
+    project_id: "${GOOGLE_CLOUD_PROJECT:-your-gcp-project-id}"
+    project_number: "${GOOGLE_CLOUD_PROJECT_NUMBER:-000000000000}"
+    region: "${GOOGLE_CLOUD_LOCATION:-us-east4}"
+    adb_instance_id: "${ORACLE_ADB_INSTANCE_ID:-your-adb-26ai-instance}"
+    username: "${ORACLE_BANKING_APP_USER:-INDUSTRY_BANKING_APP}"
+    password: "${ORACLE_BANKING_APP_PASSWORD:-}"
+    schema: "INDUSTRY_BANKING"
+    gcp_secret_name: "${ORACLE_BANKING_GCP_SECRET_NAME:-projects/000000000000/secrets/oracle-db-app-password/versions/latest}"
+    dsn: "${ORACLE_DB_DSN:-(description= (retry_count=20)(retry_delay=3)(address=(protocol=tcps)(port=1521)(host=your-region.adb.your-oci-region.oraclecloud.com))(connect_data=(service_name=your_adb26ai_high.adb.oraclecloud.com))(security=(ssl_server_dn_match=yes)))}"
+    mtls_dsn: "${ORACLE_DB_MTLS_DSN:-(description= (retry_count=20)(retry_delay=3)(address=(protocol=tcps)(port=1522)(host=your-region.adb.your-oci-region.oraclecloud.com))(connect_data=(service_name=your_adb26ai_high.adb.oraclecloud.com))(security=(ssl_server_dn_match=yes)))}"
+    wallet_dir: "${ORACLE_WALLET_DIR:-}"
+    wallet_password: "${ORACLE_WALLET_PASSWORD:-}"
+    min_pool_size: 1
+    max_pool_size: 10
+
+  # ..........................................................................
+  # 1D. Oracle Autonomous AI Database 26ai — US Banking Schema Owner
+  #     Account: INDUSTRY_BANKING (Used ONLY by offline DDL/ETL loaders)
+  # ..........................................................................
+  autonomous_db_26ai_banking_owner:
+    topology: "autonomous_db"
+    db_version: "26ai"
+    project_id: "${GOOGLE_CLOUD_PROJECT:-your-gcp-project-id}"
+    project_number: "${GOOGLE_CLOUD_PROJECT_NUMBER:-000000000000}"
+    region: "${GOOGLE_CLOUD_LOCATION:-us-east4}"
+    adb_instance_id: "${ORACLE_ADB_INSTANCE_ID:-your-adb-26ai-instance}"
+    username: "${ORACLE_BANKING_OWNER_USER:-INDUSTRY_BANKING}"
+    password: "${ORACLE_BANKING_OWNER_PASSWORD:-}"
+    schema: "INDUSTRY_BANKING"
+    gcp_secret_name: "${ORACLE_BANKING_GCP_SECRET_NAME:-projects/000000000000/secrets/oracle-db-app-password/versions/latest}"
+    dsn: "${ORACLE_DB_DSN:-(description= (retry_count=20)(retry_delay=3)(address=(protocol=tcps)(port=1521)(host=your-region.adb.your-oci-region.oraclecloud.com))(connect_data=(service_name=your_adb26ai_high.adb.oraclecloud.com))(security=(ssl_server_dn_match=yes)))}"
+    mtls_dsn: "${ORACLE_DB_MTLS_DSN:-(description= (retry_count=20)(retry_delay=3)(address=(protocol=tcps)(port=1522)(host=your-region.adb.your-oci-region.oraclecloud.com))(connect_data=(service_name=your_adb26ai_high.adb.oraclecloud.com))(security=(ssl_server_dn_match=yes)))}"
+    wallet_dir: "${ORACLE_WALLET_DIR:-}"
+    wallet_password: "${ORACLE_WALLET_PASSWORD:-}"
+    min_pool_size: 1
+    max_pool_size: 5
+
+  # ..........................................................................
+  # 2. Oracle Autonomous Database 19c (Optional Legacy Autonomous Profile)
+  # ..........................................................................
+  autonomous_db_19c_legacy:
+    topology: "autonomous_db"
+    db_version: "19c"
+    project_id: "${GOOGLE_CLOUD_PROJECT:-your-gcp-project-id}"
+    project_number: "${GOOGLE_CLOUD_PROJECT_NUMBER:-000000000000}"
+    region: "${GOOGLE_CLOUD_LOCATION:-us-east4}"
+    adb_instance_id: "${ORACLE_ADB_19C_INSTANCE_ID:-your-adb-19c-instance}"
+    username: "${ORACLE_DB_USER:-SPORTS_NFL_APP}"
+    password: "${ORACLE_DB_PASSWORD:-}"
+    schema: "${ORACLE_DB_SCHEMA:-SPORTS_NFL}"
+    gcp_secret_name: "${ORACLE_GCP_SECRET_NAME:-projects/000000000000/secrets/oracle-db-app-password/versions/latest}"
+    dsn: "${ORACLE_ADB_19C_DSN:-(description= (retry_count=20)(retry_delay=3)(address=(protocol=tcps)(port=1521)(host=your-region.adb.your-oci-region.oraclecloud.com))(connect_data=(service_name=your_adb19c_high.adb.oraclecloud.com))(security=(ssl_server_dn_match=yes)))}"
+    wallet_dir: "${ORACLE_WALLET_DIR:-}"
+    min_pool_size: 1
+    max_pool_size: 10
+
+  # ..........................................................................
+  # 3. Oracle Exadata Database@Google Cloud (SCAN Listener Template)
+  # ..........................................................................
+  exadata_google_cloud:
+    topology: "exadata"
+    db_version: "26ai"
+    project_id: "${GOOGLE_CLOUD_PROJECT:-your-gcp-project-id}"
+    project_number: "${GOOGLE_CLOUD_PROJECT_NUMBER:-000000000000}"
+    region: "${GOOGLE_CLOUD_LOCATION:-us-east4}"
+    username: "${ORACLE_EXADATA_USER:-APP_USER}"
+    password: "${ORACLE_EXADATA_PASSWORD:-}"
+    schema: "${ORACLE_EXADATA_SCHEMA:-SPORTS_NFL}"
+    host: "${ORACLE_EXADATA_SCAN_HOST:-exadata-scan.region.internal}"
+    port: 1521
+    service_name: "${ORACLE_EXADATA_SERVICE:-prod_pdb.region.internal}"
+    protocol: "tcp"
+    min_pool_size: 2
+    max_pool_size: 20
+
+  # ..........................................................................
+  # 4A. Oracle AI Database 26ai Base Database (BaseDB CDB/PDB) — Retail Worker
+  #     Account: INDUSTRY_RETAIL_APP -> Schema: INDUSTRY_RETAIL
+  # ..........................................................................
+  oracle_basedb_26ai_retail_app:
+    topology: "basedb"
+    db_version: "26ai"
+    project_id: "${GOOGLE_CLOUD_PROJECT:-your-gcp-project-id}"
+    project_number: "${GOOGLE_CLOUD_PROJECT_NUMBER:-000000000000}"
+    region: "${GOOGLE_CLOUD_LOCATION:-us-east4}"
+    adb_instance_id: "${ORACLE_BASEDB_INSTANCE_ID:-your-basedb-26ai-instance}"
+    username: "${ORACLE_RETAIL_APP_USER:-INDUSTRY_RETAIL_APP}"
+    password: "${ORACLE_RETAIL_APP_PASSWORD:-}"
+    schema: "INDUSTRY_RETAIL"
+    gcp_secret_name: "${ORACLE_RETAIL_GCP_SECRET_NAME:-projects/000000000000/secrets/oracle-db-app-password/versions/latest}"
+    host: "${ORACLE_BASEDB_HOST:-192.0.2.10}"
+    port: "${ORACLE_BASEDB_PORT:-1521}"
+    service_name: "${ORACLE_BASEDB_SERVICE:-pdb1.subnet.vcn.oraclevcn.com}"
+    protocol: "tcp"
+    min_pool_size: 1
+    max_pool_size: 10
+
+  # ..........................................................................
+  # 4B. Oracle AI Database 26ai Base Database (BaseDB CDB/PDB) — Retail Owner
+  #     Account: INDUSTRY_RETAIL (Used ONLY by offline DDL/ETL loaders)
+  # ..........................................................................
+  oracle_basedb_26ai_retail_owner:
+    topology: "basedb"
+    db_version: "26ai"
+    project_id: "${GOOGLE_CLOUD_PROJECT:-your-gcp-project-id}"
+    project_number: "${GOOGLE_CLOUD_PROJECT_NUMBER:-000000000000}"
+    region: "${GOOGLE_CLOUD_LOCATION:-us-east4}"
+    adb_instance_id: "${ORACLE_BASEDB_INSTANCE_ID:-your-basedb-26ai-instance}"
+    username: "${ORACLE_RETAIL_OWNER_USER:-INDUSTRY_RETAIL}"
+    password: "${ORACLE_RETAIL_OWNER_PASSWORD:-}"
+    schema: "INDUSTRY_RETAIL"
+    gcp_secret_name: "${ORACLE_RETAIL_GCP_SECRET_NAME:-projects/000000000000/secrets/oracle-db-app-password/versions/latest}"
+    host: "${ORACLE_BASEDB_HOST:-192.0.2.10}"
+    port: "${ORACLE_BASEDB_PORT:-1521}"
+    service_name: "${ORACLE_BASEDB_SERVICE:-pdb1.subnet.vcn.oraclevcn.com}"
+    protocol: "tcp"
+    min_pool_size: 1
+    max_pool_size: 5
+
+  # ..........................................................................
+  # 4C. Generic Oracle Base Database Service (BaseDB) Profile
+  # ..........................................................................
+  basedb_google_cloud:
+    topology: "basedb"
+    db_version: "26ai"
+    project_id: "${GOOGLE_CLOUD_PROJECT:-your-gcp-project-id}"
+    project_number: "${GOOGLE_CLOUD_PROJECT_NUMBER:-000000000000}"
+    region: "${GOOGLE_CLOUD_LOCATION:-us-east4}"
+    adb_instance_id: "${ORACLE_BASEDB_INSTANCE_ID:-your-basedb-26ai-instance}"
+    username: "${ORACLE_BASEDB_USER:-INDUSTRY_RETAIL_APP}"
+    password: "${ORACLE_BASEDB_PASSWORD:-}"
+    schema: "${ORACLE_BASEDB_SCHEMA:-INDUSTRY_RETAIL}"
+    gcp_secret_name: "${ORACLE_RETAIL_GCP_SECRET_NAME:-projects/000000000000/secrets/oracle-db-app-password/versions/latest}"
+    host: "${ORACLE_BASEDB_HOST:-192.0.2.10}"
+    port: "${ORACLE_BASEDB_PORT:-1521}"
+    service_name: "${ORACLE_BASEDB_SERVICE:-pdb1.subnet.vcn.oraclevcn.com}"
+    protocol: "tcp"
+    min_pool_size: 1
+    max_pool_size: 10
+
+  # ..........................................................................
+  # 5A. Oracle Database 19c on Google Compute Engine (GCE) — Healthcare Worker
+  #     Account: INDUSTRY_HEALTHCARE_APP -> Schema: INDUSTRY_HEALTHCARE
+  # ..........................................................................
+  oracle_gce_19c_healthcare_app:
+    topology: "gce"
+    db_version: "19c"
+    project_id: "${GOOGLE_CLOUD_PROJECT:-your-gcp-project-id}"
+    project_number: "${GOOGLE_CLOUD_PROJECT_NUMBER:-000000000000}"
+    region: "${GOOGLE_CLOUD_LOCATION:-us-east4}"
+    adb_instance_id: "${ORACLE_GCE_INSTANCE_ID:-your-oracle-gce-vm}"
+    username: "${ORACLE_HEALTHCARE_APP_USER:-INDUSTRY_HEALTHCARE_APP}"
+    password: "${ORACLE_HEALTHCARE_APP_PASSWORD:-}"
+    schema: "INDUSTRY_HEALTHCARE"
+    gcp_secret_name: "${ORACLE_HEALTHCARE_GCP_SECRET_NAME:-projects/000000000000/secrets/oracle-db-app-password/versions/latest}"
+    host: "${ORACLE_GCE_HOST:-192.0.2.20}"
+    port: "${ORACLE_GCE_PORT:-1521}"
+    service_name: "${ORACLE_GCE_SERVICE:-pdb}"
+    protocol: "tcp"
+    min_pool_size: 1
+    max_pool_size: 10
+
+  # ..........................................................................
+  # 5B. Oracle Database 19c on Google Compute Engine (GCE) — Healthcare Owner
+  #     Account: INDUSTRY_HEALTHCARE (Used ONLY by offline DDL/ETL loaders)
+  # ..........................................................................
+  oracle_gce_19c_healthcare_owner:
+    topology: "gce"
+    db_version: "19c"
+    project_id: "${GOOGLE_CLOUD_PROJECT:-your-gcp-project-id}"
+    project_number: "${GOOGLE_CLOUD_PROJECT_NUMBER:-000000000000}"
+    region: "${GOOGLE_CLOUD_LOCATION:-us-east4}"
+    adb_instance_id: "${ORACLE_GCE_INSTANCE_ID:-your-oracle-gce-vm}"
+    username: "${ORACLE_HEALTHCARE_OWNER_USER:-INDUSTRY_HEALTHCARE}"
+    password: "${ORACLE_HEALTHCARE_OWNER_PASSWORD:-}"
+    schema: "INDUSTRY_HEALTHCARE"
+    gcp_secret_name: "${ORACLE_HEALTHCARE_GCP_SECRET_NAME:-projects/000000000000/secrets/oracle-db-app-password/versions/latest}"
+    host: "${ORACLE_GCE_HOST:-192.0.2.20}"
+    port: "${ORACLE_GCE_PORT:-1521}"
+    service_name: "${ORACLE_GCE_SERVICE:-pdb}"
+    protocol: "tcp"
+    min_pool_size: 1
+    max_pool_size: 5
+
+  # ..........................................................................
+  # 5C. Generic Self-Managed Oracle Database on GCE Profile
+  # ..........................................................................
+  oracle_on_gce:
+    topology: "gce"
+    db_version: "19c"
+    project_id: "${GOOGLE_CLOUD_PROJECT:-your-gcp-project-id}"
+    project_number: "${GOOGLE_CLOUD_PROJECT_NUMBER:-000000000000}"
+    region: "${GOOGLE_CLOUD_LOCATION:-us-east4}"
+    adb_instance_id: "${ORACLE_GCE_INSTANCE_ID:-your-oracle-gce-vm}"
+    username: "${ORACLE_GCE_USER:-INDUSTRY_HEALTHCARE_APP}"
+    password: "${ORACLE_GCE_PASSWORD:-}"
+    schema: "${ORACLE_GCE_SCHEMA:-INDUSTRY_HEALTHCARE}"
+    gcp_secret_name: "${ORACLE_HEALTHCARE_GCP_SECRET_NAME:-projects/000000000000/secrets/oracle-db-app-password/versions/latest}"
+    host: "${ORACLE_GCE_HOST:-192.0.2.20}"
+    port: "${ORACLE_GCE_PORT:-1521}"
+    service_name: "${ORACLE_GCE_SERVICE:-pdb}"
+    protocol: "tcp"
+    min_pool_size: 1
+    max_pool_size: 5
+
+# ----------------------------------------------------------------------------
+# Section 3: Multi-MCP Server Backend Definitions (5 Live + Optional SQLcl)
+# ----------------------------------------------------------------------------
+mcp_backends:
+  gcp_managed_oracle_mcp:
+    prod_endpoint: "https://oracledatabase.googleapis.com/mcp"
+    tool_name: "database_connection_executesql"
+    database_connections:
+      SPORTS_NFL: "${ORACLE_GCP_CONN_SPORTS_NFL:-projects/your-gcp-project-id/locations/us-east4/databaseConnections/adb26ai-sports-nfl-app}"
+      INDUSTRY_RETAIL: "${ORACLE_GCP_CONN_INDUSTRY_RETAIL:-projects/your-gcp-project-id/locations/us-east4/databaseConnections/basedb26ai-retail-app}"
+      INDUSTRY_BANKING: "${ORACLE_GCP_CONN_INDUSTRY_BANKING:-projects/your-gcp-project-id/locations/us-east4/databaseConnections/adb26ai-banking-app}"
+      INDUSTRY_HEALTHCARE: "${ORACLE_GCP_CONN_INDUSTRY_HEALTHCARE:-projects/your-gcp-project-id/locations/us-east4/databaseConnections/gce19c-healthcare-app}"
+    description: "Google Cloud Managed Oracle Database MCP Server via DatabaseConnection.ExecuteSql API (Private Service Connect)"
+
+  oracle_ords_mcp:
+    transport: "https"
+    protocol: "ORDS REST-Enabled SQL (POST /ords/<schema>/_/sql)"
+    endpoints:
+      SPORTS_NFL: "${ORACLE_ADB_ORDS_BASE_URL:-https://your-adb-ords-host.adb.your-oci-region.oraclecloudapps.com/ords}/sports_nfl_app/_/sql"
+      INDUSTRY_RETAIL: "${ORACLE_GCE_ORDS_BASE_URL:-https://oracle-mcp-gateway-000000000000.us-east4.run.app/ords}/industry_retail_app/_/sql"
+      INDUSTRY_BANKING: "${ORACLE_ADB_ORDS_BASE_URL:-https://your-adb-ords-host.adb.your-oci-region.oraclecloudapps.com/ords}/industry_banking_app/_/sql"
+      INDUSTRY_HEALTHCARE: "${ORACLE_GCE_ORDS_BASE_URL:-https://oracle-mcp-gateway-000000000000.us-east4.run.app/ords}/industry_healthcare_app/_/sql"
+    description: "Oracle REST Data Services (ORDS) over HTTPS (TLS 1.3) — L7 WAF (Google Cloud Armor) inspectable with zero SQL*Net port 1521 exposure"
+
+  custom_fastmcp:
+    transport: "stdio"
+    module: "mcp_server.oracle_mcp_server"
+    description: "Universal Python FastMCP + python-oracledb Thin Mode server with parameterized NL2SQL & governed CRUD DML"
+
+  mcp_toolbox_cloud_run:
+    endpoint: "${ORACLE_GCE_TOOLBOX_MCP_URL:-https://oracle-mcp-gateway-000000000000.us-east4.run.app}/mcp"
+    image: "us-central1-docker.pkg.dev/database-toolbox/toolbox/toolbox:1.15.0"
+    tool_name: "healthcare_execute_sql"
+    description: "Google Cloud MCP Toolbox for Databases deployed on Cloud Run with Direct VPC Egress to private Oracle BaseDB & GCE instances"
+
+  oracle_db_mcp_java_toolkit:
+    endpoint: "${ORACLE_JAVA_MCP_TOOLKIT_URL:-https://oracle-mcp-gateway-000000000000.us-east4.run.app/java-mcp/mcp}"
+    toolkit_version: "1.0.0"
+    transport: "streamable_http_https_tls"
+    auth_mode: "cloud_run_iam_oidc + toolkit_bearer_token"
+    enabled_tools: ["read-query", "db-ping", "explain-plan"]
+    connections:
+      INDUSTRY_HEALTHCARE: "jdbc:oracle:thin:@//${ORACLE_GCE_HOST:-192.0.2.20}:${ORACLE_GCE_PORT:-1521}/${ORACLE_GCE_SERVICE:-pdb}"
+    description: "Official Oracle DB MCP Java Toolkit (HTTPS TLS + Bearer Auth + least-privilege read-only tool allowlist) on Cloud Run Direct VPC Egress"
+
+  # Retained intact as an optional demo/comparison backend (toggleable via set_schema_mcp_backend)
+  oracle_sqlcl_mcp:
+    endpoint: "${ORACLE_GCE_TOOLBOX_MCP_URL:-https://oracle-mcp-gateway-000000000000.us-east4.run.app}/sqlcl/mcp"
+    command: "${ORACLE_SQLCL_BIN:-sql}"
+    args: ["-mcp"]
+    version: "25.3.2.0"
+    connections:
+      SPORTS_NFL: "${ORACLE_SQLCL_CONN_SPORTS_NFL:-adb26ai_sports_nfl_app}"
+      INDUSTRY_RETAIL: "${ORACLE_SQLCL_CONN_INDUSTRY_RETAIL:-basedb26ai_retail_app}"
+      INDUSTRY_BANKING: "${ORACLE_SQLCL_CONN_INDUSTRY_BANKING:-adb26ai_banking_app}"
+      INDUSTRY_HEALTHCARE: "${ORACLE_SQLCL_CONN_INDUSTRY_HEALTHCARE:-gce19c_healthcare_app}"
+    description: "Official Oracle SQLcl MCP server (`sql -mcp`) via private VPC bastion / Cloud Run Direct VPC Egress"
+
+# ----------------------------------------------------------------------------
+# Section 4: Oracle AI Database Agent (Google Cloud Marketplace A2A + OAuth 2.0)
+# ----------------------------------------------------------------------------
+oracle_marketplace_a2a_agent:
+  agent_name: "Oracle AI Database Agent"
+  marketplace_url: "https://console.cloud.google.com/marketplace/product/oracle-public-488519/oracle-ai-db-agent"
+  a2a_endpoint: "${ORACLE_A2A_AGENT_URL:-https://dataaccess.adb.us-ashburn-1.oraclecloudapps.com/adb/a2a/v1/agents/oracle_ai_database_agent}"
+  oauth_authorize_url: "${ORACLE_A2A_OAUTH_AUTH_URL:-https://dataaccess.adb.us-ashburn-1.oraclecloudapps.com/adb/auth/v1/connect/authorize}"
+  oauth_token_url: "${ORACLE_A2A_OAUTH_TOKEN_URL:-https://dataaccess.adb.us-ashburn-1.oraclecloudapps.com/adb/auth/v1/connect/token}"
+  oauth_redirect_uri: "https://vertexaisearch.cloud.google.com/oauth-redirect"
+  gemini_enterprise_app_id: "${GEMINI_ENTERPRISE_APP_ID:-your-gemini-enterprise-app-id}"
+  gemini_enterprise_display_name: "${GEMINI_ENTERPRISE_DISPLAY_NAME:-Oracle & Gemini Enterprise Multi-Industry App}"
+  agent_authorization_resource: "${ORACLE_A2A_AUTH_RESOURCE:-projects/000000000000/locations/global/authorizations/oracle-ai-database-agent}"
+  registered_agent_ids:
+    - "${ORACLE_A2A_REGISTERED_AGENT_ID:-your-marketplace-agent-id}"
+    - "${COORDINATOR_REGISTERED_AGENT_ID:-your-coordinator-agent-id}"
